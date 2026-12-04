@@ -1,0 +1,32 @@
+Name: gateway-api
+Host: 0.0.0.0
+Port: 8888
+
+MySQL:
+  DataSource: "tuyou:secret@tcp(127.0.0.1:3306)/tuyou_support?charset=utf8mb4&parseTime=true&loc=Local"
+
+Redis:
+  Host: 127.0.0.1:6379
+  Type: node
+
+Kafka:
+  Brokers:
+    - 127.0.0.1:9092
+  TicketEventTopic: ticket-events
+
+JwtAuth:
+  AccessSecret: "change-me-to-a-long-random-secret"
+  AccessExpire: 86400
+
+Upload:
+  OssBucket: tuyou-cs-attachments
+  PresignExpireSeconds: 600
+
+Ai:
+  NluEndpoint: "http://127.0.0.1:9001/nlu"
+  LlmEndpoint: "http://127.0.0.1:9002/v1"
+  HighThreshold: 0.8
+  LowThreshold: 0.5
+
+Sla:
+  WarningRatio: 0.25

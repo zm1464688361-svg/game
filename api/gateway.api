@@ -1,0 +1,565 @@
+syntax = "v1"
+
+info (
+	title:   "途游AI客服与呼叫中心 网关服务"
+	desc:    "C端玩家接口 + B端坐席接口 统一网关，go-zero api 服务"
+	author:  "tuyou"
+	version: "v1.0"
+)
+
+// ==================== 通用类型 ====================
+type PageReq {
+	Page int `form:"page,default=1"`
+	Size int `form:"size,default=20"`
+}
+
+type IdReq {
+	Id int64 `path:"id"`
+}
+
+type TicketIdReq {
+	TicketId string `path:"ticketId"`
+}
+
+// ==================== 会话（C1/C2） ====================
+type InitSessionReq {
+	Channel  string `json:"channel"` // game_h5 | aihelp | xiaozhushou | mp | web
+	DeviceId string `json:"deviceId,optional"`
+}
+
+type InitSessionResp {
+	SessionId    string       `json:"sessionId"`
+	PlayerId     int64        `json:"playerId"`
+	QuickEntries []QuickEntry `json:"quickEntries"`
+	OpenTickets  int          `json:"openTickets"`
+}
+
+type QuickEntry {
+	Id     int64  `json:"id"`
+	Title  string `json:"title"`
+	Icon   string `json:"icon"`
+	Intent string `json:"intent"`
+}
+
+type SendMessageReq {
+	SessionId string `json:"sessionId"`
+	ClientSeq string `json:"clientSeq"` // 客户端序号，幂等键
+	MsgType   string `json:"msgType,default=text"` // text | image | event
+	Content   string `json:"content"`
+}
+
+type SendMessageResp {
+	MessageId  string `json:"messageId"`
+	Duplicated bool   `json:"duplicated"` // 幂等命中，返回原消息
+}
+
+type PullMessageReq {
+	SessionId string `form:"sessionId"`
+	AfterId   string `form:"afterId,optional"` // 增量拉取：最后一条消息ID
+	Limit     int    `form:"limit,default=50"`
+}
+
+type Message {
+	MessageId string `json:"messageId"`
+	Sender    string `json:"sender"` // player | ai | agent | system
+	MsgType   string `json:"msgType"`
+	Content   string `json:"content"`
+	CreatedAt int64  `json:"createdAt"`
+}
+
+type PullMessageResp {
+	Messages []Message `json:"messages"`
+	HasMore  bool      `json:"hasMore"`
+}
+
+type HandoffReq {
+	SessionId string `json:"sessionId"`
+	Reason    string `json:"reason"` // low_confidence | high_risk | player_request
+	Summary   string `json:"summary,optional"` // AI 会话摘要
+}
+
+type HandoffResp {
+	QueuePosition int `json:"queuePosition"`
+}
+
+// ==================== AI（C4/C5/C6） ====================
+type AiChatReq {
+	SessionId string `json:"sessionId"`
+	Content   string `json:"content"`
+}
+
+type AiChatResp {
+	Intent          string  `json:"intent"`
+	Confidence      float64 `json:"confidence"`
+	Action          string  `json:"action"` // faq_answer | clarify | collect_evidence | handoff | blocked
+	Reply           string  `json:"reply"`
+	ClarifyQuestion string  `json:"clarifyQuestion,optional"`
+	Blocked         bool    `json:"blocked"` // 越权话术拦截
+}
+
+type EvidenceField {
+	Field        string `json:"field"`
+	Value        string `json:"value"`
+	AttachmentId int64  `json:"attachmentId,optional"`
+	Valid        bool   `json:"valid"`
+	ErrMsg       string `json:"errMsg,optional"`
+}
+
+type EvidenceSubmitReq {
+	SessionId string          `json:"sessionId"`
+	Intent    string          `json:"intent"`
+	Fields    []EvidenceField `json:"fields"`
+	Confirm   bool            `json:"confirm"` // 玩家已确认证据清单
+}
+
+type EvidenceSubmitResp {
+	DraftId       string   `json:"draftId,optional"`
+	AllValid      bool     `json:"allValid"`
+	MissingFields []string `json:"missingFields,optional"`
+	TicketId      string   `json:"ticketId,optional"` // Confirm=true 时返回
+}
+
+// ==================== 工单（FR-WO 核心） ====================
+type CreateTicketReq {
+	PlayerId      int64             `json:"playerId"`
+	Channel       string            `json:"channel"`
+	Type          string            `json:"type"` // account | ban | recharge | refund | bug | report | activity | guardian | complaint | other
+	IdempotentKey string            `json:"idempotentKey"` // 渠道+玩家+类型+时间窗哈希
+	Fields        map[string]string `json:"fields"`
+	AttachmentIds []int64           `json:"attachmentIds,optional"`
+	SessionId     string            `json:"sessionId,optional"`
+	CallId        string            `json:"callId,optional"`
+}
+
+type CreateTicketResp {
+	TicketId   string `json:"ticketId"`
+	Duplicated bool   `json:"duplicated"` // 幂等命中，返回原工单
+	Status     string `json:"status"`
+}
+
+type TicketBrief {
+	TicketId         string `json:"ticketId"`
+	Type             string `json:"type"`
+	Status           string `json:"status"`
+	Priority         int    `json:"priority"`
+	Assignee         string `json:"assignee,optional"`
+	WaitSeconds      int    `json:"waitSeconds"`
+	SlaRemainSeconds int    `json:"slaRemainSeconds"`
+	SlaStatus        string `json:"slaStatus"` // normal | warning | overdue
+	Channel          string `json:"channel"`
+	CreatedAt        int64  `json:"createdAt"`
+}
+
+type TicketDetailResp {
+	TicketId       string            `json:"ticketId"`
+	Type           string            `json:"type"`
+	Status         string            `json:"status"`
+	Version        int64             `json:"version"`
+	PlayerId       int64             `json:"playerId"`
+	Fields         map[string]string `json:"fields"`
+	Timeline       []TimelineNode    `json:"timeline"`
+	AllowedActions []string          `json:"allowedActions"` // 状态机驱动的按钮显隐
+	HighRisk       bool              `json:"highRisk"`
+	ApprovalId     string            `json:"approvalId,optional"`
+}
+
+type TimelineNode {
+	FromStatus string `json:"fromStatus,optional"`
+	ToStatus   string `json:"toStatus"`
+	Operator   string `json:"operator"`
+	Reason     string `json:"reason,optional"`
+	CreatedAt  int64  `json:"createdAt"`
+}
+
+type TicketListReq {
+	PageReq
+	Status  string `form:"status,optional"`
+	Type    string `form:"type,optional"`
+	Channel string `form:"channel,optional"`
+	Mine    bool   `form:"mine,optional"` // 只看分配给我的
+}
+
+type TicketListResp {
+	Total int64         `json:"total"`
+	List  []TicketBrief `json:"list"`
+}
+
+type ClaimTicketReq {
+	TicketId string `json:"ticketId"`
+}
+
+type ClaimTicketResp {
+	Success bool   `json:"success"` // false = 已被抢
+	Msg     string `json:"msg,optional"`
+}
+
+type ReleaseTicketReq {
+	TicketId string `json:"ticketId"`
+	Reason   string `json:"reason"`
+}
+
+type ReleaseTicketResp {
+	Success bool `json:"success"`
+}
+
+type TransferTicketReq {
+	TicketId      string `json:"ticketId"`
+	TargetGroupId int64  `json:"targetGroupId,optional"`
+	TargetAgentId int64  `json:"targetAgentId,optional"`
+	Reason        string `json:"reason"`
+}
+
+type TransferTicketResp {
+	Success bool `json:"success"`
+}
+
+type EscalateReq {
+	TicketId    string `json:"ticketId"`
+	ProblemDesc string `json:"problemDesc"`
+	Evidence    string `json:"evidence"`
+	Tried       string `json:"tried"` // 已尝试方案
+	Blocker     string `json:"blocker"` // 卡点
+}
+
+type ResolveReq {
+	TicketId   string `json:"ticketId"`
+	Conclusion string `json:"conclusion"`
+}
+
+type ResolveResp {
+	Submitted  bool   `json:"submitted"`
+	ToApproval bool   `json:"toApproval"` // 高风险，进入审批流
+	ApprovalId string `json:"approvalId,optional"`
+}
+
+type PendingPlayerReq {
+	TicketId    string `json:"ticketId"`
+	Requirement string `json:"requirement"` // 补料说明
+}
+
+type ReopenReq {
+	TicketId string `json:"ticketId"`
+	Reason   string `json:"reason"`
+}
+
+type ReopenResp {
+	Success      bool `json:"success"`
+	ToSupervisor bool `json:"toSupervisor"` // 重开超3次，强制主管
+	ReopenCount  int  `json:"reopenCount"`
+}
+
+type ConfirmReq {
+	TicketId string `json:"ticketId"`
+}
+
+// ==================== 审批（FR-WO-08） ====================
+type ApprovalPendingReq {
+	PageReq
+}
+
+type ApprovalItem {
+	ApprovalId  string `json:"approvalId"`
+	TicketId    string `json:"ticketId"`
+	Type        string `json:"type"`
+	Level       string `json:"level"` // supervisor_review | final_approval | countersign
+	AmountTier  string `json:"amountTier"`
+	PlayerLevel string `json:"playerLevel"`
+	Conclusion  string `json:"conclusion"`
+	Submitter   string `json:"submitter"`
+	SubmittedAt int64  `json:"submittedAt"`
+	Deadline    int64  `json:"deadline"`
+}
+
+type ApprovalPendingResp {
+	Total int64          `json:"total"`
+	List  []ApprovalItem `json:"list"`
+}
+
+type ApprovalActionReq {
+	ApprovalId string `json:"approvalId"`
+	Action     string `json:"action"` // pass | reject | need_more | return_back
+	Opinion    string `json:"opinion"`
+	Basis      string `json:"basis,optional"` // 审批依据
+}
+
+type ApprovalActionResp {
+	Success   bool   `json:"success"`
+	NextLevel string `json:"nextLevel,optional"`
+}
+
+// ==================== 坐席（FR-AW） ====================
+type AgentStatusReq {
+	Status string `json:"status"` // ready | busy | rest | offline
+}
+
+type AgentCapacityReq {
+	MaxOnline    int  `json:"maxOnline,optional"`
+	PhoneEnabled bool `json:"phoneEnabled,optional"`
+}
+
+type QueueItem {
+	TicketId    string `json:"ticketId,optional"`
+	SessionId   string `json:"sessionId,optional"`
+	Channel     string `json:"channel"`
+	Type        string `json:"type"`
+	Priority    int    `json:"priority"`
+	WaitSeconds int    `json:"waitSeconds"`
+}
+
+type AgentQueueResp {
+	Items        []QueueItem `json:"items"`
+	CurrentLoad  int         `json:"currentLoad"`
+	MaxOnline    int         `json:"maxOnline"`
+	PhoneEnabled bool        `json:"phoneEnabled"`
+}
+
+// ==================== 高敏核验（FR-ID-03） ====================
+type VerifyReq {
+	PlayerId int64             `json:"playerId"`
+	Answers  map[string]string `json:"answers"` // 字段 -> 玩家作答
+}
+
+type VerifyResp {
+	Pass          bool   `json:"pass"`
+	Token         string `json:"token,optional"` // 会话级解锁令牌
+	FailCount     int    `json:"failCount"`
+	LockedMinutes int    `json:"lockedMinutes,optional"`
+}
+
+// ==================== 通知与审计（FR-NT/FR-WO-11） ====================
+type NotifyStatusReq {
+	TicketId string `json:"ticketId"`
+}
+
+type NotifyTask {
+	TaskId     string `json:"taskId"`
+	Type       string `json:"type"` // resolve | approval | pending_material | reject
+	Channel    string `json:"channel"` // in_game | sms
+	Status     string `json:"status"` // PENDING | SENT | FAILED | NO_NEED
+	RetryCount int    `json:"retryCount"`
+	UpdatedAt  int64  `json:"updatedAt"`
+}
+
+type NotifyStatusResp {
+	Tasks []NotifyTask `json:"tasks"`
+}
+
+type AuditLogReq {
+	PageReq
+	TicketId  string `form:"ticketId,optional"`
+	PlayerId  int64  `form:"playerId,optional"`
+	Operator  string `form:"operator,optional"`
+	Action    string `form:"action,optional"`
+	BeginTime int64  `form:"beginTime,optional"`
+	EndTime   int64  `form:"endTime,optional"`
+}
+
+type AuditLog {
+	Id        int64  `json:"id"`
+	Operator  string `json:"operator"`
+	Role      string `json:"role"`
+	Action    string `json:"action"`
+	Object    string `json:"object"`
+	Before    string `json:"before,optional"`
+	After     string `json:"after,optional"`
+	Channel   string `json:"channel,optional"`
+	CreatedAt int64  `json:"createdAt"`
+}
+
+type AuditLogResp {
+	Total int64      `json:"total"`
+	List  []AuditLog `json:"list"`
+}
+
+// ==================== 附件（FR-CH-05） ====================
+type PresignReq {
+	FileName    string `json:"fileName"`
+	ContentType string `json:"contentType"`
+	Size        int64  `json:"size"`
+}
+
+type PresignResp {
+	UploadUrl     string `json:"uploadUrl"`
+	AttachmentId  int64  `json:"attachmentId"`
+	ExpireSeconds int    `json:"expireSeconds"`
+}
+
+// ==================== 通知/关闭（C8 自动闭环） ====================
+type AutoCloseScanResp {
+	Scanned int `json:"scanned"`
+	Closed  int `json:"closed"`
+	Skipped int `json:"skipped"` // 通知未送达被跳过
+}
+
+// ==================== 服务定义 ====================
+@server (
+	prefix:     /api/v1
+	group:      session
+	middleware: AuthMiddleware
+)
+service gateway-api {
+	@doc "C1 会话初始化（幂等：账号+渠道+活跃窗口）"
+	@handler initSession
+	post /session/init (InitSessionReq) returns (InitSessionResp)
+
+	@doc "C2 发消息（幂等：会话+客户端序号）"
+	@handler sendMessage
+	post /message/send (SendMessageReq) returns (SendMessageResp)
+
+	@doc "C2 增量拉取消息（断线补偿）"
+	@handler pullMessages
+	get /session/messages (PullMessageReq) returns (PullMessageResp)
+
+	@doc "C7 转人工（只能进一线队列）"
+	@handler handoff
+	post /session/handoff (HandoffReq) returns (HandoffResp)
+}
+
+@server (
+	prefix:     /api/v1
+	group:      ai
+	middleware: AuthMiddleware
+)
+service gateway-api {
+	@doc "C4 AI 对话（意图识别+越权话术检测）"
+	@handler chat
+	post /ai/chat (AiChatReq) returns (AiChatResp)
+
+	@doc "C6 证据提交/确认（校验前置）"
+	@handler submitEvidence
+	post /ai/evidence/submit (EvidenceSubmitReq) returns (EvidenceSubmitResp)
+}
+
+@server (
+	prefix:     /api/v1
+	group:      ticket
+	middleware: AuthMiddleware
+)
+service gateway-api {
+	@doc "C6/FR-WO-01 创建工单（幂等键：渠道+玩家+类型+时间窗）"
+	@handler createTicket
+	post /ticket/create (CreateTicketReq) returns (CreateTicketResp)
+
+	@doc "FR-WO-04 工单详情（含状态机允许动作）"
+	@handler ticketDetail
+	get /ticket/:ticketId (TicketIdReq) returns (TicketDetailResp)
+
+	@doc "FR-WO-04/07 工单列表（坐席队列视图）"
+	@handler ticketList
+	get /ticket/list (TicketListReq) returns (TicketListResp)
+
+	@doc "FR-WO-07 抢单（条件更新，仅一人成功）"
+	@handler claimTicket
+	post /ticket/claim (ClaimTicketReq) returns (ClaimTicketResp)
+
+	@doc "FR-WO-07 释放回队"
+	@handler releaseTicket
+	post /ticket/release (ReleaseTicketReq) returns (ReleaseTicketResp)
+
+	@doc "FR-WO-07 转派（同级或按逐级规则）"
+	@handler transferTicket
+	post /ticket/transfer (TransferTicketReq) returns (TransferTicketResp)
+
+	@doc "BR-02 升级（四要素齐备校验，只能向上一级）"
+	@handler escalateTicket
+	post /ticket/escalate (EscalateReq) returns (TicketDetailResp)
+
+	@doc "FR-WO-08 提交结论（高风险自动转审批）"
+	@handler resolveTicket
+	post /ticket/resolve (ResolveReq) returns (ResolveResp)
+
+	@doc "FR-WO-03 转等待玩家补料（SLA 暂停）"
+	@handler pendingPlayer
+	post /ticket/pending-player (PendingPlayerReq) returns (TicketDetailResp)
+
+	@doc "FR-WO-09 玩家重开（窗口+次数校验，超3次转主管）"
+	@handler reopenTicket
+	post /ticket/reopen (ReopenReq) returns (ReopenResp)
+
+	@doc "FR-WO-09 玩家确认关闭"
+	@handler confirmTicket
+	post /ticket/confirm (ConfirmReq) returns (TicketDetailResp)
+
+	@doc "BR-06 自动关单扫描（通知未送达跳过）"
+	@handler autoCloseScan
+	post /ticket/auto-close-scan returns (AutoCloseScanResp)
+}
+
+@server (
+	prefix:     /api/v1
+	group:      approval
+	middleware: AuthMiddleware
+)
+service gateway-api {
+	@doc "FR-WO-08 待审批列表（按层级过滤）"
+	@handler approvalPending
+	get /approval/pending (ApprovalPendingReq) returns (ApprovalPendingResp)
+
+	@doc "FR-WO-08 审批操作（通过/驳回/补料/退回，幂等）"
+	@handler approvalAction
+	post /approval/action (ApprovalActionReq) returns (ApprovalActionResp)
+}
+
+@server (
+	prefix:     /api/v1
+	group:      agent
+	middleware: AuthMiddleware
+)
+service gateway-api {
+	@doc "FR-AW-03 坐席状态切换"
+	@handler setAgentStatus
+	post /agent/status (AgentStatusReq) returns (TicketListResp)
+
+	@doc "FR-AW-04 容量设置（并发上限/电话开关）"
+	@handler setAgentCapacity
+	post /agent/capacity (AgentCapacityReq) returns (AgentQueueResp)
+
+	@doc "FR-AW-01 混合队列视图"
+	@handler agentQueue
+	get /agent/queue returns (AgentQueueResp)
+}
+
+@server (
+	prefix:     /api/v1
+	group:      verify
+	middleware: AuthMiddleware
+)
+service gateway-api {
+	@doc "FR-ID-03 高敏信息二次核验（失败3次锁定30分钟）"
+	@handler verifySensitive
+	post /verify/sensitive (VerifyReq) returns (VerifyResp)
+}
+
+@server (
+	prefix:     /api/v1
+	group:      notify
+	middleware: AuthMiddleware
+)
+service gateway-api {
+	@doc "FR-NT-04 通知状态查询（独立于工单状态）"
+	@handler notifyStatus
+	get /notify/status (NotifyStatusReq) returns (NotifyStatusResp)
+}
+
+@server (
+	prefix:     /api/v1
+	group:      audit
+	middleware: AuthMiddleware
+)
+service gateway-api {
+	@doc "FR-WO-11 审计日志查询（仅质检/管理角色）"
+	@handler auditLogs
+	get /audit/logs (AuditLogReq) returns (AuditLogResp)
+}
+
+@server (
+	prefix:     /api/v1
+	group:      upload
+	middleware: AuthMiddleware
+)
+service gateway-api {
+	@doc "FR-CH-05 附件预签名直传"
+	@handler presign
+	post /upload/presign (PresignReq) returns (PresignResp)
+}
+
